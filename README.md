@@ -20,6 +20,8 @@ uv sync                 # pyproject.toml 기준으로 .venv와 패키지 설치
 uv run pytest -q        # 테스트 (wslmon, montyhall, grading)
 ```
 
+각 프로젝트에는 `.python-version`(3.12), `pyproject.toml`, `.gitignore`, 테스트가 들어 있습니다. `uv.lock`은 tetris만 포함되어 있고(의존성 없음), 나머지는 처음 `uv sync`를 실행할 때 만들어지므로 생성된 `uv.lock`을 커밋하면 이후 `uv sync --locked`로 같은 환경을 복원할 수 있습니다.
+
 LLM을 쓰는 프로젝트(wslmon, grading)는 `.env.example`을 `.env`로 복사한 뒤 `FACTCHAT_API_KEY`를 넣으세요. `.env`는 `.gitignore`로 제외되어 GitHub에 올라가지 않습니다.
 
 ## 검증 결과
