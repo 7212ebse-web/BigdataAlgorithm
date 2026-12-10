@@ -1,0 +1,9 @@
+[project]
+name = "site01"
+version = "0.1.0"
+description = "Local AI Lab 기업 소개 웹페이지 (바이브코딩 1: 홈페이지 만들기)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "python-dotenv>=1.0",
+]

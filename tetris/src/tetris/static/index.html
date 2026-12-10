@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tetris SPA</title>
+<style>
+  :root { --bg:#0f172a; --panel:#1e293b; --line:#334155; --text:#e2e8f0; --accent:#38bdf8; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--text);
+         font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif;
+         display:flex; align-items:center; justify-content:center; }
+  .app { display:flex; gap:20px; padding:16px; flex-wrap:wrap; justify-content:center; }
+  .board-wrap { position:relative; }
+  canvas#board { display:block; background:#020617; border:2px solid var(--line); border-radius:6px;
+                 width:min(300px, 70vw); height:auto; aspect-ratio:1/2; }
+  .side { display:flex; flex-direction:column; gap:12px; min-width:160px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  .card h3 { margin:0 0 8px; font-size:13px; color:#94a3b8; letter-spacing:.05em; }
+  .stat { font-size:22px; font-weight:700; }
+  canvas#next { background:#020617; border-radius:4px; width:96px; height:96px; }
+  .keys { font-size:12px; line-height:1.7; color:#cbd5e1; }
+  .overlay { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center;
+             justify-content:center; background:rgba(2,6,23,.82); border-radius:6px; text-align:center; gap:12px; }
+  .overlay.hidden { display:none; }
+  .overlay h1 { margin:0; font-size:32px; color:var(--accent); }
+  button { background:var(--accent); color:#0f172a; border:0; border-radius:6px; padding:10px 18px;
+           font-size:15px; font-weight:700; cursor:pointer; }
+  button:hover { filter:brightness(1.1); }
+  @media (max-width:560px) { .side { flex-direction:row; flex-wrap:wrap; min-width:0; } .card { flex:1 1 140px; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="board-wrap">
+    <canvas id="board" width="300" height="600"></canvas>
+    <div id="overlay" class="overlay">
+      <h1 id="ov-title">TETRIS</h1>
+      <p id="ov-text">SPA 웹 테트리스</p>
+      <button id="ov-btn">시작하기</button>
+    </div>
+  </div>
+  <div class="side">
+    <div class="card"><h3>SCORE</h3><div class="stat" id="score">0</div></div>
+    <div class="card"><h3>LEVEL</h3><div class="stat" id="level">1</div></div>
+    <div class="card"><h3>LINES</h3><div class="stat" id="lines">0</div></div>
+    <div class="card"><h3>NEXT</h3><canvas id="next" width="96" height="96"></canvas></div>
+    <div class="card keys">
+      ← → / A D : 이동<br>↑ / W / X : 회전<br>↓ / S : 소프트 드롭<br>Space : 하드 드롭<br>P / Esc : 일시정지
+    </div>
+  </div>
+</div>
+
+<script>
+/* ===== 게임 코어 (순수 로직, DOM 없음) ===== */
+const COLS = 10, ROWS = 20;
+const SHAPES = {
+  I: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+  O: [[1,1],[1,1]],
+  T: [[0,1,0],[1,1,1],[0,0,0]],
+  S: [[0,1,1],[1,1,0],[0,0,0]],
+  Z: [[1,1,0],[0,1,1],[0,0,0]],
+  J: [[1,0,0],[1,1,1],[0,0,0]],
+  L: [[0,0,1],[1,1,1],[0,0,0]],
+};
+const COLORS = { I:"#22d3ee", O:"#facc15", T:"#a855f7", S:"#22c55e", Z:"#ef4444", J:"#3b82f6", L:"#f97316" };
+const LINE_SCORES = [0, 100, 300, 500, 800];   // 동시 제거 줄 수별 기본 점수 (x 레벨)
+
+function emptyBoard() { return Array.from({ length: ROWS }, () => Array(COLS).fill(null)); }
+
+function rotate(matrix) {                         // 시계 방향 90도 회전
+  const n = matrix.length;
+  return matrix.map((row, y) => row.map((_, x) => matrix[n - 1 - x][y]));
+}
+
+function collides(board, piece) {                 // 벽/바닥/블록 충돌 판정
+  const { shape, x, y } = piece;
+  for (let r = 0; r < shape.length; r++)
+    for (let c = 0; c < shape[r].length; c++) {
+      if (!shape[r][c]) continue;
+      const bx = x + c, by = y + r;
+      if (bx < 0 || bx >= COLS || by >= ROWS) return true;
+      if (by >= 0 && board[by][bx]) return true;
+    }
+  return false;
+}
+
+function merge(board, piece) {
+  const b = board.map(row => row.slice());
+  piece.shape.forEach((row, r) => row.forEach((v, c) => {
+    if (v && piece.y + r >= 0) b[piece.y + r][piece.x + c] = piece.type;
+  }));
+  return b;
+}
+
+function clearLines(board) {                      // 꽉 찬 줄 제거, 제거된 줄 수 반환
+  const kept = board.filter(row => row.some(cell => !cell));
+  const cleared = ROWS - kept.length;
+  while (kept.length < ROWS) kept.unshift(Array(COLS).fill(null));
+  return { board: kept, cleared };
+}
+
+function makeBag() {                              // 7-bag 랜덤
+  const bag = Object.keys(SHAPES);
+  for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+  return bag;
+}
+
+function spawn(type) {
+  const shape = SHAPES[type].map(r => r.slice());
+  return { type, shape, x: Math.floor((COLS - shape[0].length) / 2), y: type === "I" ? -1 : 0 };
+}
+
+function tryRotate(board, piece) {                // 간단한 wall kick: 제자리, 좌우 1~2칸, 위로 1칸
+  const shape = rotate(piece.shape);
+  for (const [dx, dy] of [[0,0],[-1,0],[1,0],[-2,0],[2,0],[0,-1]]) {
+    const cand = { ...piece, shape, x: piece.x + dx, y: piece.y + dy };
+    if (!collides(board, cand)) return cand;
+  }
+  return piece;
+}
+
+function dropInterval(level) { return Math.max(80, 800 - (level - 1) * 70); }   // 레벨별 낙하 속도(ms)
+
+/* ===== 상태 머신: start → playing ⇄ paused → gameover → playing ===== */
+const game = { state: "start", board: emptyBoard(), piece: null, next: null, bag: [],
+               score: 0, lines: 0, level: 1, acc: 0, last: 0 };
+
+function nextType() { if (!game.bag.length) game.bag = makeBag(); return game.bag.pop(); }
+
+function newGame() {
+  Object.assign(game, { board: emptyBoard(), bag: [], score: 0, lines: 0, level: 1, acc: 0 });
+  game.piece = spawn(nextType()); game.next = nextType();
+  setState("playing");
+}
+
+function lockPiece() {
+  game.board = merge(game.board, game.piece);
+  const { board, cleared } = clearLines(game.board);
+  game.board = board;
+  if (cleared) {
+    game.score += LINE_SCORES[cleared] * game.level;
+    game.lines += cleared;
+    game.level = Math.floor(game.lines / 10) + 1;
+  }
+  game.piece = spawn(game.next); game.next = nextType();
+  if (collides(game.board, game.piece)) setState("gameover");
+}
+
+function move(dx, dy) {
+  const cand = { ...game.piece, x: game.piece.x + dx, y: game.piece.y + dy };
+  if (!collides(game.board, cand)) { game.piece = cand; return true; }
+  return false;
+}
+
+function softDrop() { if (move(0, 1)) game.score += 1; else lockPiece(); game.acc = 0; }
+function hardDrop() { let n = 0; while (move(0, 1)) n++; game.score += n * 2; lockPiece(); game.acc = 0; }
+
+/* ===== 렌더링 ===== */
+const boardCv = document.getElementById("board"), bctx = boardCv.getContext("2d");
+const nextCv = document.getElementById("next"), nctx = nextCv.getContext("2d");
+const CELL = boardCv.width / COLS;
+
+function drawCell(ctx, x, y, size, color) {
+  ctx.fillStyle = color; ctx.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
+  ctx.fillStyle = "rgba(255,255,255,.18)"; ctx.fillRect(x * size + 1, y * size + 1, size - 2, 4);
+}
+
+function ghostY() { let g = { ...game.piece }; while (!collides(game.board, { ...g, y: g.y + 1 })) g.y++; return g.y; }
+
+function render() {
+  bctx.clearRect(0, 0, boardCv.width, boardCv.height);
+  bctx.strokeStyle = "#0f172a";
+  for (let x = 0; x <= COLS; x++) { bctx.beginPath(); bctx.moveTo(x * CELL, 0); bctx.lineTo(x * CELL, boardCv.height); bctx.stroke(); }
+  for (let y = 0; y <= ROWS; y++) { bctx.beginPath(); bctx.moveTo(0, y * CELL); bctx.lineTo(boardCv.width, y * CELL); bctx.stroke(); }
+  game.board.forEach((row, y) => row.forEach((t, x) => { if (t) drawCell(bctx, x, y, CELL, COLORS[t]); }));
+  if (game.piece && game.state !== "start") {
+    const gy = ghostY();
+    bctx.globalAlpha = .25;
+    game.piece.shape.forEach((row, r) => row.forEach((v, c) => { if (v && gy + r >= 0) drawCell(bctx, game.piece.x + c, gy + r, CELL, COLORS[game.piece.type]); }));
+    bctx.globalAlpha = 1;
+    game.piece.shape.forEach((row, r) => row.forEach((v, c) => { if (v && game.piece.y + r >= 0) drawCell(bctx, game.piece.x + c, game.piece.y + r, CELL, COLORS[game.piece.type]); }));
+  }
+  nctx.clearRect(0, 0, nextCv.width, nextCv.height);
+  if (game.next) {
+    const s = SHAPES[game.next], size = 22, off = (nextCv.width - s[0].length * size) / 2;
+    s.forEach((row, r) => row.forEach((v, c) => { if (v) { nctx.save(); nctx.translate(off, off); drawCell(nctx, c, r, size, COLORS[game.next]); nctx.restore(); } }));
+  }
+  document.getElementById("score").textContent = game.score;
+  document.getElementById("level").textContent = game.level;
+  document.getElementById("lines").textContent = game.lines;
+}
+
+/* ===== UI 상태 전환 (새로고침 없음) ===== */
+const ov = document.getElementById("overlay"), ovTitle = document.getElementById("ov-title"),
+      ovText = document.getElementById("ov-text"), ovBtn = document.getElementById("ov-btn");
+
+function setState(s) {
+  game.state = s;
+  const view = {
+    start:    ["TETRIS", "SPA 웹 테트리스", "시작하기"],
+    paused:   ["PAUSED", "P 또는 Esc로 계속", "계속하기"],
+    gameover: ["GAME OVER", "", "다시 시작"],
+  }[s];
+  if (!view) { ov.classList.add("hidden"); return; }
+  ovTitle.textContent = view[0];
+  ovText.textContent = s === "gameover" ? `점수 ${game.score} · 라인 ${game.lines}` : view[1];
+  ovBtn.textContent = view[2];
+  ov.classList.remove("hidden");
+}
+
+ovBtn.addEventListener("click", () => {
+  if (game.state === "paused") setState("playing"); else newGame();
+});
+
+document.addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (["arrowleft","arrowright","arrowup","arrowdown"," "].includes(k)) e.preventDefault();
+  if (game.state === "start" || game.state === "gameover") { if (k === "enter" || k === " ") newGame(); return; }
+  if (k === "p" || k === "escape") { setState(game.state === "paused" ? "playing" : "paused"); return; }
+  if (game.state !== "playing") return;
+  if (k === "arrowleft" || k === "a") move(-1, 0);
+  else if (k === "arrowright" || k === "d") move(1, 0);
+  else if (k === "arrowup" || k === "w" || k === "x") game.piece = tryRotate(game.board, game.piece);
+  else if (k === "arrowdown" || k === "s") softDrop();
+  else if (k === " ") hardDrop();
+});
+
+/* ===== requestAnimationFrame 게임 루프 ===== */
+function loop(t) {
+  const dt = t - (game.last || t); game.last = t;
+  if (game.state === "playing") {
+    game.acc += dt;
+    if (game.acc >= dropInterval(game.level)) { game.acc = 0; if (!move(0, 1)) lockPiece(); }
+  }
+  render();
+  requestAnimationFrame(loop);
+}
+setState("start");
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

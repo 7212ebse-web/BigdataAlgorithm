@@ -1,0 +1,18 @@
+[project]
+name = "grading"
+version = "0.1.0"
+description = "CSV/엑셀 성적 → 등급 계산 → SQLite(stat2030.db) 저장 → Streamlit 조회 시스템"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.8",
+    "openai>=1.40",
+    "openpyxl>=3.1",
+    "pandas>=2.2",
+    "python-dotenv>=1.0",
+    "streamlit>=1.38",
+    "xlrd>=2.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
