@@ -6,7 +6,9 @@ CSV/엑셀 성적 파일을 Pandas로 계산해 SQLite(`stat2030.db`)에 저장�
 
 ```bash
 cd ~/prj/grading
+uv venv --prompt grading .venv --python 3.12   # 가상환경 이름(프롬프트)을 grading으로
 uv sync
+cp .env.example .env && chmod 600 .env        # (선택) LLM 격려 메시지용 FACTCHAT_API_KEY 입력
 uv run streamlit run app.py --server.address 0.0.0.0 --server.port 8501
 # 브라우저: http://localhost:8501
 ```
